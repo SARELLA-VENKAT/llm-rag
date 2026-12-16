@@ -81,22 +81,27 @@ class FeasibilityAnalyzer:
 
         dimension_sources: Dict[str, list] = {}
         for dim_key in dimension_queries:
-            matched = []
-            for item in raw_chunks:
-                stype = (item.get("source_type") or "").lower()
-                text_low = f"{item.get('title', '')} {item.get('content', '')}".lower()
-                if dim_key == "market" and any(k in text_low for k in ("market", "growth", "demand", "retail", "trend", "economy", "industry")):
-                    matched.append(_src_item(item, dim_key))
-                elif dim_key == "customer" and any(k in text_low for k in ("consumer", "customer", "shift", "buyer", "hospitality", "student", "office", "price")):
-                    matched.append(_src_item(item, dim_key))
-                elif dim_key == "competitor" and ("osm" in stype or "serper" in stype or any(k in text_low for k in ("competitor", "cafe", "chain", "brand", "store", "rival", "mapped"))):
-                    matched.append(_src_item(item, dim_key))
-                elif dim_key == "business" and any(k in text_low for k in ("revenue", "margin", "pricing", "cost", "delivery", "retail", "market")):
-                    matched.append(_src_item(item, dim_key))
-                elif dim_key == "technical" and ("wiki" in stype or any(k in text_low for k in ("standard", "system", "platform", "operation", "equipment", "workflow", "supply"))):
-                    matched.append(_src_item(item, dim_key))
-                elif dim_key == "risk" and any(k in text_low for k in ("risk", "standard", "regulation", "safety", "wage", "declin", "challenge", "compliance")):
-                    matched.append(_src_item(item, dim_key))
+            matched = [
+                _src_item(item, dim_key)
+                for item in raw_chunks
+                if item.get("target_dimension") == dim_key
+            ]
+            if not matched:
+                for item in raw_chunks:
+                    stype = (item.get("source_type") or "").lower()
+                    text_low = f"{item.get('title', '')} {item.get('content', '')}".lower()
+                    if dim_key == "market" and any(k in text_low for k in ("market", "growth", "demand", "gdp", "industry")):
+                        matched.append(_src_item(item, dim_key))
+                    elif dim_key == "customer" and any(k in text_low for k in ("consumer", "customer", "feedback", "thread", "demand", "buyer")):
+                        matched.append(_src_item(item, dim_key))
+                    elif dim_key == "competitor" and ("osm" in stype or "serper" in stype or any(k in text_low for k in ("competitor", "cafe", "chain", "brand", "mapped"))):
+                        matched.append(_src_item(item, dim_key))
+                    elif dim_key == "business" and any(k in text_low for k in ("revenue", "margin", "pricing", "cost", "profit")):
+                        matched.append(_src_item(item, dim_key))
+                    elif dim_key == "technical" and ("github" in stype or "wiki" in stype or any(k in text_low for k in ("stack", "pos", "software", "equipment", "architecture"))):
+                        matched.append(_src_item(item, dim_key))
+                    elif dim_key == "risk" and any(k in text_low for k in ("risk", "fssai", "safety", "license", "regulation", "compliance")):
+                        matched.append(_src_item(item, dim_key))
             if not matched:
                 matched = [_src_item(item, dim_key) for item in raw_chunks[:2]]
             dimension_sources[dim_key] = matched[:3]
@@ -231,7 +236,7 @@ Clearly distinguish evidence-backed claims from estimates. Cite real URLs from t
                     "url": item.get("url", ""),
                     "source_type": item.get("source_type", "general"),
                     "claim": (item.get("content", "") or "")[:320],
-                    "dimension": "general",
+                    "dimension": item.get("target_dimension", "general"),
                 })
         result["supporting_evidence"]["sources"] = existing_sources
         result["supporting_evidence"]["dimension_sources"] = dimension_sources

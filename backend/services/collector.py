@@ -1,7 +1,13 @@
 """
 Information Collector Service.
-Gathers regional market news, hyper-local POI competitors (OpenStreetMap Nominatim + Overpass),
-optional Serper/Tavily search results, and Wikipedia context asynchronously.
+Collects dedicated live data sources for all 6 feasibility dimensions:
+1. market      -> Regional Google News market size/growth + World Bank Macro GDP indicator
+2. customer    -> Hacker News Algolia discussions (customer pain/feedback) + consumer demand news
+3. competitor  -> OpenStreetMap Nominatim local POI competitors + competitor/pricing news
+4. business    -> Unit economics/margin news + Wikipedia business/industry benchmark
+5. technical   -> GitHub open-source stack/tooling repos + Wikipedia technical concept
+6. risk        -> Domain-specific regulatory/compliance/operational risk news
+Plus optional Serper (Google Search + Places) and Tavily when API keys are set.
 """
 
 import asyncio
@@ -15,52 +21,72 @@ from config import get_settings
 
 logger = logging.getLogger(__name__)
 
+COMMON_TYPO_MAP = {
+    "coffe": "coffee",
+    "cofee": "coffee",
+    "espressros": "espresso",
+    "espreso": "espresso",
+    "americanos": "americano",
+    "balanagr": "balanagar",
+    "hydrabad": "hyderabad",
+    "banglore": "bangalore",
+    "ecomerce": "ecommerce",
+    "saass": "saas",
+    "fintec": "fintech",
+}
+
 
 class InformationCollector:
     def __init__(self):
         self.headers = {
-            "User-Agent": "LREngine/1.0 (https://github.com/lr-engine; feasibility-research)"
+            "User-Agent": "LREngine/1.0 (https://github.com/SARELLA-VENKAT/llm-rag; feasibility-research)"
         }
 
     @staticmethod
-    def _detect_region(text: str) -> Tuple[str, str, str]:
+    def _detect_region(text: str) -> Tuple[str, str, str, str, str]:
         lower = text.lower()
         if any(
             k in lower
             for k in (
                 "india", "hyderabad", "bangalore", "bengaluru", "mumbai",
-                "delhi", "chennai", "pune", "kolkata", "balanagar", "chintal",
-                "telangana", "5000", "₹", "inr",
+                "delhi", "chennai", "pune", "kolkata", "balanagar", "balanagr",
+                "chintal", "telangana", "5000", "₹", "inr",
             )
         ):
-            return ("en-IN", "IN", "IN:en")
+            return ("en-IN", "IN", "IN:en", "IND", "India")
         if any(k in lower for k in ("uk", "united kingdom", "london", "manchester")):
-            return ("en-GB", "GB", "GB:en")
+            return ("en-GB", "GB", "GB:en", "GBR", "UK")
         if any(k in lower for k in ("canada", "toronto", "vancouver")):
-            return ("en-CA", "CA", "CA:en")
+            return ("en-CA", "CA", "CA:en", "CAN", "Canada")
         if any(k in lower for k in ("australia", "sydney", "melbourne")):
-            return ("en-AU", "AU", "AU:en")
-        return ("en-US", "US", "US:en")
+            return ("en-AU", "AU", "AU:en", "AUS", "Australia")
+        return ("en-US", "US", "US:en", "USA", "US")
 
     @staticmethod
-    def _detect_poi_tags(text: str) -> Tuple[List[str], List[str]]:
-        lower = text.lower()
-        if any(k in lower for k in ("coffee", "cafe", "espresso", "americano", "tea", "bakery", "restaurant", "food")):
-            return (
-                ['["amenity"~"cafe|fast_food|restaurant|ice_cream"]', '["shop"~"coffee|bakery"]'],
-                ['["amenity"~"college|university|school|hospital"]', '["office"]', '["landuse"="industrial"]'],
-            )
-        if any(k in lower for k in ("clinic", "health", "medical", "pharmacy", "dental")):
-            return (
-                ['["amenity"~"clinic|hospital|doctors|pharmacy|dentist"]'],
-                ['["amenity"~"school|university|college"]', '["building"="residential"]'],
-            )
-        if any(k in lower for k in ("gym", "fitness", "yoga", "salon", "retail", "store")):
-            return (
-                ['["leisure"~"fitness_centre|sports_centre"]', '["shop"]'],
-                ['["office"]', '["amenity"~"college|university"]'],
-            )
-        return ([], [])
+    def _clean_topic_words(startup_idea: str, industry: str = None) -> Tuple[str, str]:
+        stop_words = {
+            "i", "want", "wanna", "to", "start", "a", "an", "the", "of",
+            "and", "all", "in", "area", "for", "with", "that", "is", "my",
+            "platform", "app", "service", "business",
+        }
+        tokens = []
+        for raw in startup_idea.strip().split():
+            w = re.sub(r"[^a-zA-Z0-9]", "", raw).lower()
+            w = COMMON_TYPO_MAP.get(w, w)
+            if len(w) > 2 and w not in stop_words and not w.isdigit():
+                if w not in tokens:
+                    tokens.append(w)
+        core = " ".join(tokens[:4]) if tokens else (industry or startup_idea[:40])
+        lower_all = f"{core} {(industry or '').lower()}"
+        if any(k in lower_all for k in ("coffee", "espresso", "americano", "cafe", "tea", "bakery")):
+            return ("coffee shop cafe", "FSSAI food safety cafe")
+        if any(k in lower_all for k in ("soc2", "cybersecurity", "security", "compliance", "audit")):
+            return ("cloud compliance SaaS", "SOC2 GDPR cybersecurity compliance")
+        if any(k in lower_all for k in ("clinic", "health", "medical", "ehr", "fhir")):
+            return ("healthtech clinic AI", "HIPAA clinical data privacy regulation")
+        if any(k in lower_all for k in ("fintech", "payment", "treasury", "banking")):
+            return ("fintech payments SaaS", "financial compliance KYC RBI SEC risk")
+        return (core, f"{core} regulation compliance risk")
 
     async def fetch_page_content(self, url: str) -> str:
         """Fetch raw HTML content from target web URL."""
@@ -85,46 +111,32 @@ class InformationCollector:
         industry: str = None,
     ) -> List[Dict[str, Any]]:
         """
-        Gathers live regional news, hyper-local POI competition/footfall anchors,
-        optional Serper/Tavily web results, and Wikipedia context.
+        Concurrently collects dedicated live evidence for each of the 6 feasibility dimensions.
         """
-        logger.info("Collecting market data for: %s", startup_idea[:60])
+        logger.info("Collecting 6-dimension market intelligence for: %s", startup_idea[:60])
         settings = get_settings()
         knowledge_chunks: List[Dict[str, Any]] = []
         seen_urls = set()
 
         combined_text = f"{startup_idea} {target_market or ''} {industry or ''}"
-        hl, gl, ceid = self._detect_region(combined_text)
+        hl, gl, ceid, iso3, country_name = self._detect_region(combined_text)
+        core_topic, risk_topic = self._clean_topic_words(startup_idea, industry)
 
-        # Extract clean keywords (drop conversational filler and noisy punctuation)
-        stop_words = {
-            "i", "want", "wanna", "to", "start", "a", "an", "the", "of",
-            "and", "all", "in", "area", "for", "with", "that", "is", "my",
-        }
-        words = [
-            re.sub(r"[^a-zA-Z0-9]", "", w)
-            for w in startup_idea.strip().split()
-        ]
-        words = [w for w in words if len(w) > 2 and w.lower() not in stop_words and not w.isdigit()]
-        idea_keywords = " ".join(words[:5]) or startup_idea[:50]
         market_phrase = (target_market or "").strip()
-        market_parts = [p.strip() for p in re.split(r"[,]+", market_phrase) if p.strip()]
-        broad_region = market_parts[-1] if market_parts else ""
-        broad_region = re.sub(r"\b\d{5,6}\b", "", broad_region).strip()
-        industry_phrase = (industry or "").strip()
+        for typo, fixed in COMMON_TYPO_MAP.items():
+            market_phrase = re.sub(rf"\b{typo}\b", fixed, market_phrase, flags=re.I)
 
-        news_queries = [
-            f"{idea_keywords} {broad_region}".strip(),
-            f"{industry_phrase.replace('/', ' ')} {broad_region or gl}".strip(),
-        ]
-        wiki_queries = [
-            q for q in [
-                " ".join(market_parts[-2:]) if market_parts else "",
-                re.sub(r"[^a-zA-Z0-9 ]", " ", industry_phrase or idea_keywords).strip(),
-            ] if q
-        ]
+        city_match = re.search(
+            r"\b(hyderabad|bangalore|bengaluru|mumbai|delhi|chennai|pune|kolkata|london|new york|san francisco|toronto|sydney)\b",
+            combined_text,
+            re.I,
+        )
+        city_name = city_match.group(1).title() if city_match else ""
+        geo_scope = f"{city_name} {country_name}".strip()
 
-        async def fetch_gnews(session: aiohttp.ClientSession, query: str) -> List[Dict[str, Any]]:
+        async def fetch_gnews(
+            session: aiohttp.ClientSession, query: str, dimension: str, limit: int = 2
+        ) -> List[Dict[str, Any]]:
             found: List[Dict[str, Any]] = []
             try:
                 async with session.get(
@@ -134,9 +146,8 @@ class InformationCollector:
                 ) as response:
                     if response.status != 200:
                         return found
-                    xml_text = await response.text()
-                    root = ET.fromstring(xml_text)
-                    for item in root.findall(".//item")[:4]:
+                    root = ET.fromstring(await response.text())
+                    for item in root.findall(".//item")[:limit]:
                         title = (item.findtext("title") or "").strip()
                         link = (item.findtext("link") or "").strip()
                         desc_raw = (item.findtext("description") or "").strip()
@@ -146,6 +157,7 @@ class InformationCollector:
                             found.append({
                                 "title": title,
                                 "source_type": "live_news_research",
+                                "target_dimension": dimension,
                                 "content": f"{title}. {desc} ({pub})".strip(),
                                 "url": link,
                             })
@@ -153,131 +165,174 @@ class InformationCollector:
                 logger.warning("Google News RSS failed for %s: %s", query, e)
             return found
 
-        async def fetch_wiki(session: aiohttp.ClientSession, query: str) -> List[Dict[str, Any]]:
+        async def fetch_worldbank(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
             found: List[Dict[str, Any]] = []
-            if not query:
-                return found
+            try:
+                url = f"https://api.worldbank.org/v2/country/{iso3}/indicator/NY.GDP.MKTP.KD.ZG"
+                async with session.get(
+                    url, params={"format": "json", "per_page": 3}, timeout=aiohttp.ClientTimeout(total=5)
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if isinstance(data, list) and len(data) > 1 and data[1]:
+                            pts = [
+                                f"{row.get('date')}: {round(float(row['value']), 2)}%"
+                                for row in data[1]
+                                if row.get("value") is not None
+                            ]
+                            if pts:
+                                found.append({
+                                    "title": f"World Bank GDP Growth Benchmark ({country_name})",
+                                    "source_type": "worldbank_macro_data",
+                                    "target_dimension": "market",
+                                    "content": f"Official World Bank real GDP annual growth for {country_name}: " + ", ".join(pts) + ".",
+                                    "url": f"https://data.worldbank.org/country/{iso3}",
+                                })
+            except Exception as e:
+                logger.warning("World Bank API failed: %s", e)
+            return found
+
+        async def fetch_hn_feedback(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
+            found: List[Dict[str, Any]] = []
+            try:
+                async with session.get(
+                    "https://hn.algolia.com/api/v1/search",
+                    params={"query": core_topic, "tags": "story", "hitsPerPage": 3},
+                    timeout=aiohttp.ClientTimeout(total=7),
+                ) as resp:
+                    if resp.status == 200:
+                        hits = (await resp.json()).get("hits", [])
+                        for hit in hits[:2]:
+                            title = hit.get("title") or ""
+                            oid = hit.get("objectID") or ""
+                            pts = hit.get("points") or 0
+                            comments = hit.get("num_comments") or 0
+                            if title:
+                                found.append({
+                                    "title": f"Founder/Customer Thread: {title}",
+                                    "source_type": "hn_customer_feedback",
+                                    "target_dimension": "customer",
+                                    "content": f"Hacker News community discussion ({pts} points, {comments} comments) on {title}.",
+                                    "url": hit.get("url") or f"https://news.ycombinator.com/item?id={oid}",
+                                })
+            except Exception as e:
+                logger.warning("HN Algolia failed: %s", e)
+            return found
+
+        async def fetch_github_tech(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
+            found: List[Dict[str, Any]] = []
+            try:
+                tech_q = f"{core_topic} software" if "saas" not in core_topic else core_topic
+                if "coffee" in core_topic:
+                    tech_q = "coffee pos inventory management"
+                async with session.get(
+                    "https://api.github.com/search/repositories",
+                    params={"q": tech_q, "sort": "stars", "per_page": 3},
+                    timeout=aiohttp.ClientTimeout(total=5),
+                ) as resp:
+                    if resp.status == 200:
+                        items = (await resp.json()).get("items", [])
+                        for repo in items[:2]:
+                            found.append({
+                                "title": f"Open-Source Stack: {repo.get('full_name')}",
+                                "source_type": "github_tech_stack",
+                                "target_dimension": "technical",
+                                "content": f"{repo.get('description') or 'Open-source implementation'} (Language: {repo.get('language') or 'N/A'}, Stars: {repo.get('stargazers_count', 0)}).",
+                                "url": repo.get("html_url", ""),
+                            })
+            except Exception as e:
+                logger.warning("GitHub API failed: %s", e)
+            return found
+
+        async def fetch_wiki(
+            session: aiohttp.ClientSession, query: str, dimension: str
+        ) -> List[Dict[str, Any]]:
+            found: List[Dict[str, Any]] = []
             try:
                 async with session.get(
                     "https://en.wikipedia.org/w/api.php",
-                    params={
-                        "action": "query",
-                        "list": "search",
-                        "srsearch": query,
-                        "format": "json",
-                        "srlimit": 2,
-                    },
-                    timeout=aiohttp.ClientTimeout(total=6),
+                    params={"action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": 2},
+                    timeout=aiohttp.ClientTimeout(total=5),
                 ) as response:
-                    if response.status != 200:
-                        return found
-                    data = await response.json()
-                    for hit in data.get("query", {}).get("search", []):
-                        title = hit.get("title", "")
-                        snippet = BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
-                        if title and snippet:
-                            slug = title.replace(" ", "_")
-                            found.append({
-                                "title": f"Wikipedia: {title}",
-                                "source_type": "wikipedia_context",
-                                "content": snippet,
-                                "url": f"https://en.wikipedia.org/wiki/{slug}",
-                            })
+                    if response.status == 200:
+                        for hit in (await response.json()).get("query", {}).get("search", [])[:1]:
+                            title = hit.get("title", "")
+                            snippet = BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
+                            if title and snippet:
+                                found.append({
+                                    "title": f"Wikipedia: {title}",
+                                    "source_type": "wikipedia_context",
+                                    "target_dimension": dimension,
+                                    "content": snippet,
+                                    "url": f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}",
+                                })
             except Exception as e:
                 logger.warning("Wikipedia API failed for %s: %s", query, e)
             return found
 
-        async def fetch_osm_local_pois(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
-            """Free hyper-local competitor & footfall lookup via Nominatim + Overpass."""
+        async def fetch_nominatim_competitors(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
             found: List[Dict[str, Any]] = []
-            comp_tags, anchor_tags = self._detect_poi_tags(combined_text)
-            if not market_phrase and not re.search(r"\b\d{5,6}\b", startup_idea):
+            if not market_phrase and not city_name:
                 return found
 
-            geo_candidates = []
-            if market_phrase:
-                geo_candidates.append(market_phrase)
-                parts = [p.strip() for p in re.split(r"[,]+", market_phrase) if p.strip()]
-                if len(parts) > 1:
-                    geo_candidates.append(" ".join(parts[-2:]))
-            pin_match = re.search(r"\b\d{5,6}\b", combined_text)
-            if pin_match:
-                geo_candidates.append(pin_match.group(0))
-
+            geo_q = f"{city_name or market_phrase} {country_name}".strip()
             lat = lon = None
-            display_name = market_phrase
-            for gq in geo_candidates:
-                try:
-                    async with session.get(
-                        "https://nominatim.openstreetmap.org/search",
-                        params={"q": gq, "format": "json", "limit": 1},
-                        timeout=aiohttp.ClientTimeout(total=5),
-                    ) as resp:
-                        if resp.status == 200:
-                            arr = await resp.json()
-                            if arr:
-                                lat = float(arr[0]["lat"])
-                                lon = float(arr[0]["lon"])
-                                display_name = arr[0].get("display_name", gq)
-                                break
-                except Exception:
-                    continue
-
-            if lat is None or lon is None:
-                return found
-
-            osm_url = f"https://www.openstreetmap.org/#map=14/{lat:.4f}/{lon:.4f}"
-            found.append({
-                "title": f"Geographic Area Verified: {display_name[:80]}",
-                "source_type": "local_osm_context",
-                "content": f"Resolved target geography '{display_name}' at coordinates ({lat:.4f}, {lon:.4f}).",
-                "url": osm_url,
-            })
-            if not comp_tags:
-                return found
-
-            overpass_q = (
-                f'[out:json][timeout:6];'
-                f'(node["amenity"~"cafe|fast_food"](around:1800,{lat},{lon});'
-                f'node["shop"~"coffee|bakery"](around:1800,{lat},{lon});'
-                f'node["amenity"~"college|university|hospital"](around:1800,{lat},{lon}););'
-                f'out body 40;'
-            )
+            display_name = market_phrase or geo_q
             try:
-                async with session.post(
-                    "https://overpass-api.de/api/interpreter",
-                    data={"data": overpass_q},
-                    timeout=aiohttp.ClientTimeout(total=8),
-                ) as ov_resp:
-                    if ov_resp.status == 200:
-                        elements = (await ov_resp.json()).get("elements", [])
-                        competitors = []
-                        anchors = []
-                        for el in elements:
-                            tags = el.get("tags", {})
-                            name = tags.get("name")
-                            amenity = tags.get("amenity") or tags.get("shop") or "POI"
-                            if amenity in {"cafe", "fast_food", "coffee", "bakery"}:
-                                competitors.append(f"{name or 'Unnamed'} ({amenity})")
-                            else:
-                                anchors.append(f"{name or amenity}")
-                        summary_parts = [
-                            f"OpenStreetMap scan within 1.8km of {display_name} ({lat:.4f}, {lon:.4f}):",
-                            f"Found {len(competitors)} mapped cafes/coffee/bakery venues",
-                            f"and {len(anchors)} mapped campus/hospital footfall anchors.",
+                async with session.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": market_phrase or geo_q, "format": "json", "limit": 1},
+                    timeout=aiohttp.ClientTimeout(total=5),
+                ) as resp:
+                    if resp.status == 200:
+                        arr = await resp.json()
+                        if arr:
+                            lat = float(arr[0]["lat"])
+                            lon = float(arr[0]["lon"])
+                            display_name = arr[0].get("display_name", display_name)
+            except Exception:
+                pass
+
+            if lat is not None and lon is not None:
+                found.append({
+                    "title": f"Local Geography Verified: {display_name[:75]}",
+                    "source_type": "local_osm_context",
+                    "target_dimension": "competitor",
+                    "content": f"Verified target market area '{display_name}' at coordinates ({lat:.4f}, {lon:.4f}).",
+                    "url": f"https://www.openstreetmap.org/#map=14/{lat:.4f}/{lon:.4f}",
+                })
+
+            poi_term = "cafe" if "coffee" in core_topic else core_topic.split()[0]
+            try:
+                poi_params: Dict[str, Any] = {
+                    "q": f"{poi_term} {city_name or market_phrase}".strip(),
+                    "format": "json",
+                    "limit": 6,
+                }
+                if lat is not None and lon is not None:
+                    poi_params["viewbox"] = f"{lon - 0.05:.4f},{lat + 0.05:.4f},{lon + 0.05:.4f},{lat - 0.05:.4f}"
+                async with session.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params=poi_params,
+                    timeout=aiohttp.ClientTimeout(total=5),
+                ) as poi_resp:
+                    if poi_resp.status == 200:
+                        places = await poi_resp.json()
+                        names = [
+                            f"{p.get('name') or 'Venue'} ({p.get('type', 'place')})"
+                            for p in places
+                            if p.get("name")
                         ]
-                        if competitors:
-                            summary_parts.append("Sample mapped nearby venues: " + ", ".join(competitors[:10]) + ".")
-                        if anchors:
-                            summary_parts.append("Sample nearby anchors: " + ", ".join(anchors[:8]) + ".")
-                        found.append({
-                            "title": f"Local POI & Competitor Map ({market_phrase or 'Target Area'})",
-                            "source_type": "local_osm_poi",
-                            "content": " ".join(summary_parts),
-                            "url": osm_url,
-                        })
+                        if names:
+                            found.append({
+                                "title": f"Local Mapped Competitors near {city_name or market_phrase}",
+                                "source_type": "local_osm_competitors",
+                                "target_dimension": "competitor",
+                                "content": f"OpenStreetMap places matching '{poi_term}' near {city_name or market_phrase}: " + ", ".join(names[:6]) + ".",
+                                "url": f"https://www.openstreetmap.org/search?query={poi_term}%20{city_name or market_phrase}",
+                            })
             except Exception as e:
-                logger.warning("Overpass POI query failed: %r", e)
+                logger.warning("Nominatim POI search failed: %s", e)
             return found
 
         async def fetch_serper(session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
@@ -288,23 +343,25 @@ class InformationCollector:
                 async with session.post(
                     "https://google.serper.dev/search",
                     headers={"X-API-KEY": settings.serper_api_key, "Content-Type": "application/json"},
-                    json={"q": f"{idea_keywords} {market_phrase}".strip(), "gl": gl.lower(), "num": 5},
+                    json={"q": f"{core_topic} {market_phrase}".strip(), "gl": gl.lower(), "num": 5},
                     timeout=aiohttp.ClientTimeout(total=6),
                 ) as resp:
                     if resp.status == 200:
                         data = await resp.json()
-                        for org in data.get("organic", [])[:5]:
+                        for org in data.get("organic", [])[:4]:
                             found.append({
                                 "title": org.get("title", "Google Search Result"),
                                 "source_type": "serper_web_search",
+                                "target_dimension": "market",
                                 "content": org.get("snippet", ""),
                                 "url": org.get("link", ""),
                             })
                         for place in data.get("places", [])[:4]:
                             found.append({
-                                "title": f"Local Place: {place.get('title', 'Business')}",
+                                "title": f"Google Place: {place.get('title', 'Business')}",
                                 "source_type": "serper_places",
-                                "content": f"{place.get('address', '')} · Rating {place.get('rating', 'N/A')} ({place.get('ratingCount', 0)} reviews) · {place.get('category', '')}",
+                                "target_dimension": "competitor",
+                                "content": f"{place.get('address', '')} · Rating {place.get('rating', 'N/A')} ({place.get('ratingCount', 0)} reviews)",
                                 "url": "",
                             })
             except Exception as e:
@@ -320,17 +377,17 @@ class InformationCollector:
                     "https://api.tavily.com/search",
                     json={
                         "api_key": settings.tavily_api_key,
-                        "query": f"{idea_keywords} {market_phrase} competitors pricing".strip(),
+                        "query": f"{core_topic} {market_phrase} customer pricing competitors".strip(),
                         "max_results": 5,
                     },
                     timeout=aiohttp.ClientTimeout(total=7),
                 ) as resp:
                     if resp.status == 200:
-                        data = await resp.json()
-                        for res in data.get("results", [])[:5]:
+                        for res in (await resp.json()).get("results", [])[:4]:
                             found.append({
                                 "title": res.get("title", "Tavily Research"),
                                 "source_type": "tavily_web_search",
+                                "target_dimension": "customer",
                                 "content": (res.get("content") or "")[:600],
                                 "url": res.get("url", ""),
                             })
@@ -340,17 +397,34 @@ class InformationCollector:
 
         try:
             async with aiohttp.ClientSession(headers=self.headers) as session:
-                tasks = (
-                    [fetch_gnews(session, q) for q in news_queries]
-                    + [fetch_wiki(session, q) for q in wiki_queries if q]
-                    + [fetch_osm_local_pois(session), fetch_serper(session), fetch_tavily(session)]
-                )
+                tasks = [
+                    # 1. Market Fit
+                    fetch_gnews(session, f"{core_topic} market size growth {country_name}", "market", 2),
+                    fetch_worldbank(session),
+                    # 2. Customer Need & Feedback
+                    fetch_gnews(session, f"{core_topic} consumer demand trends {country_name}", "customer", 2),
+                    fetch_hn_feedback(session),
+                    # 3. Competition
+                    fetch_gnews(session, f"{core_topic} competitors chains {geo_scope}", "competitor", 2),
+                    fetch_nominatim_competitors(session),
+                    # 4. Business Model & Unit Economics
+                    fetch_gnews(session, f"{core_topic} profit margin pricing cost {country_name}", "business", 2),
+                    fetch_wiki(session, core_topic, "business"),
+                    # 5. Technical / Buildability
+                    fetch_github_tech(session),
+                    fetch_wiki(session, "espresso machine" if "coffee" in core_topic else f"{core_topic} technology", "technical"),
+                    # 6. Regulatory & Operational Risks
+                    fetch_gnews(session, f"{risk_topic} {country_name}", "risk", 2),
+                    # Optional paid search upgrades
+                    fetch_serper(session),
+                    fetch_tavily(session),
+                ]
                 results_per_query = await asyncio.gather(*tasks, return_exceptions=False)
                 for items in results_per_query:
                     for item in items:
-                        href = item.get("url", "") or item.get("title", "")
-                        if href not in seen_urls:
-                            seen_urls.add(href)
+                        dedup_key = f"{item.get('target_dimension')}|{item.get('url') or item.get('title')}"
+                        if dedup_key not in seen_urls:
+                            seen_urls.add(dedup_key)
                             knowledge_chunks.append(item)
         except Exception as e:
             logger.warning("Live market collection failed: %s", e)
@@ -363,19 +437,22 @@ class InformationCollector:
             {
                 "title": f"Market Demand Context: {startup_idea[:48]}",
                 "source_type": "baseline_context",
+                "target_dimension": "market",
                 "content": f"Evaluate bottom-up demand, target buyer urgency, and adoption triggers for: {scope}.",
                 "url": "",
             },
             {
                 "title": "Competitive Landscape & Alternatives",
                 "source_type": "baseline_context",
-                "content": f"Compare incumbent tools, manual workarounds, pricing tiers, and switching costs for {industry_phrase or 'this category'}.",
+                "target_dimension": "competitor",
+                "content": f"Compare incumbent tools, manual workarounds, pricing tiers, and switching costs for {industry or 'this category'}.",
                 "url": "",
             },
             {
                 "title": "Unit Economics & Execution Risk",
                 "source_type": "baseline_context",
-                "content": "Validate willingness to pay through early pilot commitments, realistic CAC by channel, gross margin, and regulatory or technical bottlenecks.",
+                "target_dimension": "business",
+                "content": "Validate willingness to pay through early pilot commitments, realistic CAC by channel, gross margin, and regulatory bottlenecks.",
                 "url": "",
             },
         ]
