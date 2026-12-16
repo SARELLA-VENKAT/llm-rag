@@ -1,0 +1,34 @@
+# Environment & secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python & virtualenvs
+.venv/
+backend/venv/
+__pycache__/
+*.py[cod]
+
+# Node & Next.js
+node_modules/
+frontend/node_modules/
+.next/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# Local databases & vector stores
+backend/feasibility.db
+backend/chromadb_data/
+
+# IDE, OS & local reference/media assets
+.claude/
+.vscode/
+.vercel
+.DS_Store
+Thumbs.db
+FIXA_PLANNER CODE/
+frontend_design/
+*.mp4
+*.pptx
+*.docx

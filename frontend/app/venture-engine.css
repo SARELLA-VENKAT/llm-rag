@@ -1,0 +1,72 @@
+@font-face { font-family: "Geist"; src: url("/Geist_Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/GeistMono_Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root { --paper: #fcfaf6; --ink: #24231f; --muted: #716e67; --line: #e8e2d9; --coral: #e98771; }
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-top: 76px; }
+html, body { min-height: 100%; margin: 0; background: #fcfaf6; color: var(--ink); font-family: "Geist", sans-serif; -webkit-font-smoothing: antialiased; }
+body { overflow-x: hidden; }
+a, button, input, textarea, select { font: inherit; }
+a { color: inherit; }
+button { cursor: pointer; }
+::selection { background: #e98771; color: white; }
+
+/* Official Lenis Smooth Scroll Rules (from FIXA_PLANNER CODE & frontend_design) */
+html.lenis, html.lenis body { height: auto; }
+.lenis:not(.lenis-autoToggle).lenis-stopped { overflow: clip; }
+.lenis [data-lenis-prevent], .lenis [data-lenis-prevent-wheel], .lenis [data-lenis-prevent-touch] { overscroll-behavior: contain; }
+.lenis.lenis-smooth iframe { pointer-events: none; }
+.lenis.lenis-autoToggle { transition-behavior: allow-discrete; transition-property: overflow; transition-duration: 1ms; }
+
+/* Marqy Infinite Marquee (from frontend_design/3k9-onrok7n76.css) */
+[data-marqy] { width: 100%; position: relative; }
+[data-marqy][data-direction="left"], [data-marqy][data-direction="right"] { overflow-x: clip; }
+[data-marqy-inner] { -ms-overflow-style: none; scrollbar-width: none; display: flex; }
+[data-marqy-inner]::-webkit-scrollbar { display: none; }
+[data-marqy-content] { will-change: transform; flex: 1 0 auto; animation: marqyL 36s linear infinite; display: flex; }
+[data-marqy][data-pause-on-hover]:hover > [data-marqy-inner] > [data-marqy-content] { animation-play-state: paused; }
+[data-marqy-item] { flex-grow: 0; }
+@keyframes marqyL { 0% { transform: translate(0, 0); } to { transform: translate(-100%, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-marqy-inner] { overflow-x: auto; }
+  [data-marqy-content] { animation: none !important; }
+}
+
+/* Blossom Carousel (from frontend_design/41dd7myy6mu18.css) */
+[data-blossom-carousel] {
+  white-space: nowrap;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  inline-size: 100%;
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  cursor: grab;
+}
+[data-blossom-carousel]:active { cursor: grabbing; scroll-snap-type: none; }
+[data-blossom-carousel]::-webkit-scrollbar { display: none; }
+[data-blossom-carousel] > * { white-space: initial; scroll-snap-align: start; flex: 0 0 auto; }
+
+@keyframes statusPing {
+  0% { opacity: 0.65; transform: scale(1); }
+  75%, 100% { opacity: 0; transform: scale(2.15); }
+}
+
+@keyframes minimapScan {
+  0% { opacity: 0.9; transform: translateY(-100%); }
+  100% { opacity: 0.25; transform: translateY(100%); }
+}
+
+/* Split-letter kinetic hover (from frontend_design) */
+a:hover .split-char-top,
+button:hover .split-char-top,
+.split-hover-wrap:hover .split-char-top {
+  transform: translateY(-115%);
+}
+a:hover .split-char-bottom,
+button:hover .split-char-bottom,
+.split-hover-wrap:hover .split-char-bottom {
+  transform: translateY(0%) !important;
+}
