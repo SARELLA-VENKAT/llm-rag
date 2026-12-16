@@ -49,6 +49,19 @@ class ApiUsageResponse(BaseModel):
         from_attributes = True
 
 
+class KnowledgeSourceResponse(BaseModel):
+    id: UUID
+    source_type: Optional[str] = None
+    title: Optional[str] = None
+    url: Optional[str] = None
+    content_hash: Optional[str] = None
+    chunk_count: Optional[int] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 # --- Analysis & Report Schemas ---
 
 class AnalyzeRequest(BaseModel):

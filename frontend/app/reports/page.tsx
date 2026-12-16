@@ -5,7 +5,7 @@ import Navbar from "@/components/Navbar";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
-import { api, ReportSummary } from "@/lib/api";
+import { api, KnowledgeSourceItem, ReportSummary } from "@/lib/api";
 import styles from "@/app/app-shell.module.css";
 
 function badgeClass(rec: string | null) {
@@ -16,9 +16,11 @@ function badgeClass(rec: string | null) {
 }
 
 export default function ReportsListPage() {
+  const [activeTab, setActiveTab] = useState<"reports" | "sources">("reports");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterVerdict, setFilterVerdict] = useState("all");
   const [reports, setReports] = useState<ReportSummary[]>([]);
+  const [knowledgeSources, setKnowledgeSources] = useState<KnowledgeSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -35,8 +37,14 @@ export default function ReportsListPage() {
     let active = true;
     (async () => {
       try {
-        const fetchedReports = await api.listReports(token);
-        if (active) setReports(fetchedReports);
+        const [fetchedReports, fetchedSources] = await Promise.all([
+          api.listReports(token),
+          api.listKnowledgeSources(token).catch(() => []),
+        ]);
+        if (active) {
+          setReports(fetchedReports);
+          setKnowledgeSources(fetchedSources);
+        }
       } catch (err: unknown) {
         if (active) setError(err instanceof Error ? err.message : "Failed to load reports");
       } finally {
@@ -72,32 +80,63 @@ export default function ReportsListPage() {
     return matchesSearch && matchesFilter;
   });
 
+  const filteredSources = knowledgeSources.filter((s) =>
+    `${s.title || ""} ${s.source_type || ""}`.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
     <div className={styles.shell}>
       <Sidebar />
       <div className={styles.main}>
-        <Navbar title="Feasibility Reports Library" />
+        <Navbar title="Reports & Knowledge Records" />
 
         <main className={styles.body}>
-          {/* Controls Bar */}
+          {/* Controls & Tabs Bar */}
           <div className={styles.formCard} style={{ padding: "18px 22px" }}>
+            <div className={styles.chipRow} style={{ marginBottom: 4 }}>
+              <button
+                type="button"
+                onClick={() => setActiveTab("reports")}
+                className={`${styles.chip} ${activeTab === "reports" ? styles.chipActive : ""}`}
+              >
+                Feasibility Reports ({reports.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("sources")}
+                className={`${styles.chip} ${activeTab === "sources" ? styles.chipActive : ""}`}
+              >
+                Knowledge Sources &amp; RAG Records ({knowledgeSources.length})
+              </button>
+            </div>
+
             <div className={styles.searchRow}>
               <input
                 type="text"
-                placeholder="Search startup ideas..."
+                placeholder={
+                  activeTab === "reports"
+                    ? "Search startup ideas..."
+                    : "Search ingested knowledge sources..."
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
-              <select
-                value={filterVerdict}
-                onChange={(e) => setFilterVerdict(e.target.value)}
-              >
-                <option value="all">All Verdicts &amp; Statuses</option>
-                <option value="proceed">Proceed Only</option>
-                <option value="improve">Improve Only</option>
-                <option value="not_viable">Not Viable Only</option>
-                <option value="failed">Failed Runs</option>
-              </select>
+              {activeTab === "reports" ? (
+                <select
+                  value={filterVerdict}
+                  onChange={(e) => setFilterVerdict(e.target.value)}
+                >
+                  <option value="all">All Verdicts &amp; Statuses</option>
+                  <option value="proceed">Proceed Only</option>
+                  <option value="improve">Improve Only</option>
+                  <option value="not_viable">Not Viable Only</option>
+                  <option value="failed">Failed Runs</option>
+                </select>
+              ) : (
+                <span className={`${styles.badge} ${styles.badgeNeutral}`}>
+                  PostgreSQL + ChromaDB
+                </span>
+              )}
               <Link href="/analyze" className={styles.button}>
                 + New Analysis
               </Link>
@@ -107,7 +146,64 @@ export default function ReportsListPage() {
           {error && <div className={styles.alertError}>{error}</div>}
 
           {loading ? (
-            <div className={styles.alertInfo}>Loading your saved feasibility reports...</div>
+            <div className={styles.alertInfo}>Loading saved reports and knowledge records...</div>
+          ) : activeTab === "sources" ? (
+            filteredSources.length === 0 ? (
+              <div className={styles.formCard}>
+                <h3 style={{ margin: 0 }}>No knowledge sources recorded yet</h3>
+                <p style={{ margin: 0, color: "#716e67", fontSize: 13 }}>
+                  Run an analysis to ingest live news, Wikipedia, and OpenStreetMap POI sources into the database.
+                </p>
+              </div>
+            ) : (
+              <section className={styles.formCard}>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Source Type</th>
+                        <th>Title</th>
+                        <th>Chunks</th>
+                        <th>SHA-256</th>
+                        <th>Ingested</th>
+                        <th>Link</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredSources.map((src) => (
+                        <tr key={src.id}>
+                          <td>
+                            <span className={`${styles.badge} ${styles.badgeNeutral}`}>
+                              {src.source_type || "general"}
+                            </span>
+                          </td>
+                          <td style={{ maxWidth: 360 }}>{src.title || "Untitled"}</td>
+                          <td>{src.chunk_count ?? 1}</td>
+                          <td>
+                            <code>{(src.content_hash || "").slice(0, 10)}…</code>
+                          </td>
+                          <td>{new Date(src.created_at).toLocaleString()}</td>
+                          <td>
+                            {src.url ? (
+                              <a
+                                href={src.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: "#aa594b", textDecoration: "underline", fontWeight: 600 }}
+                              >
+                                Open ↗
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )
           ) : filteredReports.length === 0 ? (
             <div className={styles.formCard}>
               <h3 style={{ margin: 0 }}>No matching reports found</h3>

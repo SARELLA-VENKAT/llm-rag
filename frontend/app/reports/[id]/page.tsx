@@ -6,8 +6,42 @@ import Link from "next/link";
 import { use, Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { api, ReportDetail } from "@/lib/api";
+import { api, EvidenceSource, ReportDetail } from "@/lib/api";
 import styles from "@/app/app-shell.module.css";
+
+function DimensionSources({ sources }: { sources?: EvidenceSource[] }) {
+  if (!sources || sources.length === 0) return null;
+  return (
+    <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid rgba(36, 35, 31, 0.12)" }}>
+      <span style={{ display: "block", fontSize: 9, fontFamily: '"Geist Mono", monospace', letterSpacing: "0.06em", color: "#5e594f", marginBottom: 6 }}>
+        DATA SOURCES ({sources.length})
+      </span>
+      <div style={{ display: "grid", gap: 4 }}>
+        {sources.map((src, i) => (
+          <div key={i} style={{ fontSize: 11, lineHeight: 1.35 }}>
+            {src.url ? (
+              <a
+                href={src.url}
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "#8a3e31", textDecoration: "underline", fontWeight: 600 }}
+              >
+                {src.title || "Source"} ↗
+              </a>
+            ) : (
+              <span style={{ color: "#5e594f", fontWeight: 600 }}>{src.title || "Source"}</span>
+            )}
+            {src.source_type && (
+              <span style={{ marginLeft: 6, fontSize: 9, fontFamily: '"Geist Mono", monospace', color: "#716e67" }}>
+                [{src.source_type}]
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function badgeClass(rec: string | null) {
   if (rec === "proceed") return `${styles.badge} ${styles.badgeProceed}`;
@@ -170,6 +204,7 @@ function ReportDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const risk = report.risk_analysis || {};
   const findings = report.key_findings || [];
   const sources = report.supporting_evidence?.sources || [];
+  const dimMap = report.supporting_evidence?.dimension_sources || {};
 
   return (
     <main className={styles.body}>
@@ -302,74 +337,92 @@ function ReportDetailContent({ params }: { params: Promise<{ id: string }> }) {
           {/* 6 Analytical Dimensions */}
           <section className={styles.twoColGrid}>
             <article className={`${styles.card} ${styles.cardPeach}`}>
-              <span>01 / MARKET SIZE &amp; GROWTH</span>
-              <h3>Market Analysis</h3>
-              <p><strong>TAM:</strong> {m.tam || "N/A"}</p>
-              <p><strong>SAM:</strong> {m.sam || "N/A"}</p>
-              <p><strong>SOM:</strong> {m.som || "N/A"}</p>
-              <p><strong>CAGR:</strong> {m.cagr || "N/A"}</p>
-              <p style={{ marginTop: 8 }}>{m.summary || ""}</p>
+              <div>
+                <span>01 / MARKET SIZE &amp; GROWTH</span>
+                <h3>Market Analysis</h3>
+                <p><strong>TAM:</strong> {m.tam || "N/A"}</p>
+                <p><strong>SAM:</strong> {m.sam || "N/A"}</p>
+                <p><strong>SOM:</strong> {m.som || "N/A"}</p>
+                <p><strong>CAGR:</strong> {m.cagr || "N/A"}</p>
+                <p style={{ marginTop: 8 }}>{m.summary || ""}</p>
+              </div>
+              <DimensionSources sources={m.sources || dimMap.market} />
             </article>
 
             <article className={`${styles.card} ${styles.cardLavender}`}>
-              <span>02 / CUSTOMER PERSONA</span>
-              <h3>Customer Insights</h3>
-              <p><strong>Primary Persona:</strong> {c.primary_persona || "N/A"}</p>
-              <p><strong>Willingness to Pay:</strong> {c.willingness_to_pay || "N/A"}</p>
-              {Array.isArray(c.pain_points) && c.pain_points.length > 0 && (
-                <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, color: "#555148" }}>
-                  {c.pain_points.map((pt: string, i: number) => (
-                    <li key={i}>{pt}</li>
-                  ))}
-                </ul>
-              )}
+              <div>
+                <span>02 / CUSTOMER PERSONA</span>
+                <h3>Customer Insights</h3>
+                <p><strong>Primary Persona:</strong> {c.primary_persona || "N/A"}</p>
+                <p><strong>Willingness to Pay:</strong> {c.willingness_to_pay || "N/A"}</p>
+                {Array.isArray(c.pain_points) && c.pain_points.length > 0 && (
+                  <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, color: "#555148" }}>
+                    {c.pain_points.map((pt: string, i: number) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <DimensionSources sources={c.sources || dimMap.customer} />
             </article>
 
             <article className={`${styles.card} ${styles.cardMint}`}>
-              <span>03 / COMPETITIVE LANDSCAPE</span>
-              <h3>Competition &amp; Moat</h3>
-              <p>
-                <strong>Direct Rivals:</strong>{" "}
-                {Array.isArray(comp.direct_competitors) ? comp.direct_competitors.join(", ") : "N/A"}
-              </p>
-              <p>
-                <strong>Indirect Rivals:</strong>{" "}
-                {Array.isArray(comp.indirect_competitors) ? comp.indirect_competitors.join(", ") : "N/A"}
-              </p>
-              <p style={{ marginTop: 6 }}><strong>Defensibility / Moat:</strong> {comp.moat || "N/A"}</p>
+              <div>
+                <span>03 / COMPETITIVE LANDSCAPE</span>
+                <h3>Competition &amp; Moat</h3>
+                <p>
+                  <strong>Direct Rivals:</strong>{" "}
+                  {Array.isArray(comp.direct_competitors) ? comp.direct_competitors.join(", ") : "N/A"}
+                </p>
+                <p>
+                  <strong>Indirect Rivals:</strong>{" "}
+                  {Array.isArray(comp.indirect_competitors) ? comp.indirect_competitors.join(", ") : "N/A"}
+                </p>
+                <p style={{ marginTop: 6 }}><strong>Defensibility / Moat:</strong> {comp.moat || "N/A"}</p>
+              </div>
+              <DimensionSources sources={comp.sources || dimMap.competitor} />
             </article>
 
             <article className={`${styles.card} ${styles.cardYellow}`}>
-              <span>04 / UNIT ECONOMICS</span>
-              <h3>Business Model</h3>
-              <p><strong>Revenue Model:</strong> {b.revenue_model || "N/A"}</p>
-              <p><strong>Est. CAC:</strong> {b.expected_cac || "N/A"}</p>
-              <p><strong>Est. LTV:</strong> {b.expected_ltv || "N/A"}</p>
-              <p><strong>LTV / CAC Ratio:</strong> {b.ltv_cac_ratio || "N/A"}</p>
+              <div>
+                <span>04 / UNIT ECONOMICS</span>
+                <h3>Business Model</h3>
+                <p><strong>Revenue Model:</strong> {b.revenue_model || "N/A"}</p>
+                <p><strong>Est. CAC:</strong> {b.expected_cac || "N/A"}</p>
+                <p><strong>Est. LTV:</strong> {b.expected_ltv || "N/A"}</p>
+                <p><strong>LTV / CAC Ratio:</strong> {b.ltv_cac_ratio || "N/A"}</p>
+              </div>
+              <DimensionSources sources={b.sources || dimMap.business} />
             </article>
 
             <article className={`${styles.card} ${styles.cardBlue}`}>
-              <span>05 / BUILDABILITY</span>
-              <h3>Technical Feasibility</h3>
-              <p><strong>Complexity:</strong> {t.complexity || "N/A"}</p>
-              <p><strong>Scalability:</strong> {t.scalability || "N/A"}</p>
-              {Array.isArray(t.stack_requirements) && t.stack_requirements.length > 0 && (
-                <div className={styles.chipRow} style={{ marginTop: 10 }}>
-                  {t.stack_requirements.map((s: string, i: number) => (
-                    <span key={i} className={styles.chip} style={{ cursor: "default" }}>
-                      {s}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <div>
+                <span>05 / BUILDABILITY</span>
+                <h3>Technical Feasibility</h3>
+                <p><strong>Complexity:</strong> {t.complexity || "N/A"}</p>
+                <p><strong>Scalability:</strong> {t.scalability || "N/A"}</p>
+                {Array.isArray(t.stack_requirements) && t.stack_requirements.length > 0 && (
+                  <div className={styles.chipRow} style={{ marginTop: 10 }}>
+                    {t.stack_requirements.map((s: string, i: number) => (
+                      <span key={i} className={styles.chip} style={{ cursor: "default" }}>
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <DimensionSources sources={t.sources || dimMap.technical} />
             </article>
 
             <article className={`${styles.card} ${styles.cardPink}`}>
-              <span>06 / RISK ASSESSMENT</span>
-              <h3>Risks &amp; Mitigations</h3>
-              <p><strong>Regulatory:</strong> {risk.regulatory_risk || "N/A"}</p>
-              <p><strong>Operational:</strong> {risk.operational_risk || "N/A"}</p>
-              <p style={{ marginTop: 6 }}><strong>Mitigation Plan:</strong> {risk.mitigation_strategy || "N/A"}</p>
+              <div>
+                <span>06 / RISK ASSESSMENT</span>
+                <h3>Risks &amp; Mitigations</h3>
+                <p><strong>Regulatory:</strong> {risk.regulatory_risk || "N/A"}</p>
+                <p><strong>Operational:</strong> {risk.operational_risk || "N/A"}</p>
+                <p style={{ marginTop: 6 }}><strong>Mitigation Plan:</strong> {risk.mitigation_strategy || "N/A"}</p>
+              </div>
+              <DimensionSources sources={risk.sources || dimMap.risk} />
             </article>
           </section>
 
@@ -395,8 +448,16 @@ function ReportDetailContent({ params }: { params: Promise<{ id: string }> }) {
                       background: "#fcfaf6",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                      <strong style={{ fontSize: 13 }}>{src.title || `Source ${i + 1}`}</strong>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 13 }}>{src.title || `Source ${i + 1}`}</strong>
+                        {src.source_type && (
+                          <span className={`${styles.badge} ${styles.badgeNeutral}`}>{src.source_type}</span>
+                        )}
+                        {src.dimension && (
+                          <span className={`${styles.badge} ${styles.badgeProceed}`}>{src.dimension}</span>
+                        )}
+                      </div>
                       {src.url && (
                         <a
                           href={src.url}

@@ -11,10 +11,24 @@ from uuid import UUID
 
 from auth import get_current_user
 from database import get_db
-from models import User, Report
-from schemas import ReportSummaryResponse, ReportDetailResponse
+from models import User, Report, KnowledgeSource
+from schemas import ReportSummaryResponse, ReportDetailResponse, KnowledgeSourceResponse
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
+
+
+@router.get("/knowledge-sources", response_model=List[KnowledgeSourceResponse])
+async def list_knowledge_sources(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """List ingested KnowledgeSource records persisted in PostgreSQL/Supabase."""
+    result = await db.execute(
+        select(KnowledgeSource)
+        .order_by(KnowledgeSource.created_at.desc())
+        .limit(100)
+    )
+    return result.scalars().all()
 
 
 @router.get("", response_model=List[ReportSummaryResponse])

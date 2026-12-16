@@ -36,24 +36,45 @@ export interface ReportSummary {
   completed_at: string | null;
 }
 
+export interface EvidenceSource {
+  title?: string;
+  url?: string;
+  source_type?: string;
+  claim?: string;
+  dimension?: string;
+}
+
+export interface KnowledgeSourceItem {
+  id: string;
+  source_type: string | null;
+  title: string | null;
+  url: string | null;
+  content_hash: string | null;
+  chunk_count: number | null;
+  created_at: string;
+}
+
 export interface MarketAnalysis {
   tam?: string;
   sam?: string;
   som?: string;
   cagr?: string;
   summary?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface CustomerAnalysis {
   primary_persona?: string;
   pain_points?: string[];
   willingness_to_pay?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface CompetitorAnalysis {
   direct_competitors?: string[];
   indirect_competitors?: string[];
   moat?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface BusinessAnalysis {
@@ -61,24 +82,21 @@ export interface BusinessAnalysis {
   expected_cac?: string;
   expected_ltv?: string;
   ltv_cac_ratio?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface TechnicalAnalysis {
   complexity?: string;
   stack_requirements?: string[];
   scalability?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface RiskAnalysis {
   regulatory_risk?: string;
   operational_risk?: string;
   mitigation_strategy?: string;
-}
-
-export interface EvidenceSource {
-  title?: string;
-  url?: string;
-  claim?: string;
+  sources?: EvidenceSource[];
 }
 
 export interface ReportDetail extends ReportSummary {
@@ -89,7 +107,10 @@ export interface ReportDetail extends ReportSummary {
   technical_analysis?: TechnicalAnalysis;
   risk_analysis?: RiskAnalysis;
   key_findings?: string[];
-  supporting_evidence?: { sources?: EvidenceSource[] };
+  supporting_evidence?: {
+    sources?: EvidenceSource[];
+    dimension_sources?: Record<string, EvidenceSource[]>;
+  };
   llm_provider?: string;
   llm_model?: string;
   tokens_used?: number;
@@ -187,6 +208,14 @@ class ApiClient {
       headers: this.getHeaders(token),
     });
     if (!res.ok) throw new Error(await parseError(res, "Failed to fetch reports"));
+    return res.json();
+  }
+
+  async listKnowledgeSources(token: string): Promise<KnowledgeSourceItem[]> {
+    const res = await fetch(`${API_BASE}/reports/knowledge-sources`, {
+      headers: this.getHeaders(token),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch knowledge sources"));
     return res.json();
   }
 

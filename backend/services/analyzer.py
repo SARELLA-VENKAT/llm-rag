@@ -42,8 +42,16 @@ class FeasibilityAnalyzer:
             startup_idea, target_market, industry
         )
 
-        # 2. Index in ChromaDB & retrieve top-K chunks (non-blocking with timeout fallback)
+        # 2. Index in ChromaDB & retrieve per-dimension RAG chunks (non-blocking with timeout fallback)
         rag_chunks = []
+        dimension_queries = {
+            "market": f"{startup_idea} {target_market or ''} market size demand growth CAGR",
+            "customer": f"{startup_idea} {target_market or ''} target customer pain points pricing",
+            "competitor": f"{startup_idea} {target_market or ''} competitors alternatives moat",
+            "business": f"{startup_idea} {business_model or ''} revenue CAC LTV unit economics",
+            "technical": f"{startup_idea} {industry or ''} technical architecture operational stack",
+            "risk": f"{startup_idea} {target_market or ''} regulatory operational risks challenges",
+        }
         try:
             embedded_count = await asyncio.wait_for(
                 self.processor.process_and_embed(report_id, raw_chunks),
@@ -61,8 +69,40 @@ class FeasibilityAnalyzer:
         except Exception:
             rag_chunks = []
 
+        # Map collected sources to each of the 6 dimensions so every dimension shows its evidence sources
+        def _src_item(item: Dict[str, Any], dim: str) -> Dict[str, str]:
+            return {
+                "title": item.get("title", "Research source"),
+                "url": item.get("url", ""),
+                "source_type": item.get("source_type", "general"),
+                "claim": (item.get("content", "") or "")[:320],
+                "dimension": dim,
+            }
+
+        dimension_sources: Dict[str, list] = {}
+        for dim_key in dimension_queries:
+            matched = []
+            for item in raw_chunks:
+                stype = (item.get("source_type") or "").lower()
+                text_low = f"{item.get('title', '')} {item.get('content', '')}".lower()
+                if dim_key == "market" and any(k in text_low for k in ("market", "growth", "demand", "retail", "trend", "economy", "industry")):
+                    matched.append(_src_item(item, dim_key))
+                elif dim_key == "customer" and any(k in text_low for k in ("consumer", "customer", "shift", "buyer", "hospitality", "student", "office", "price")):
+                    matched.append(_src_item(item, dim_key))
+                elif dim_key == "competitor" and ("osm" in stype or "serper" in stype or any(k in text_low for k in ("competitor", "cafe", "chain", "brand", "store", "rival", "mapped"))):
+                    matched.append(_src_item(item, dim_key))
+                elif dim_key == "business" and any(k in text_low for k in ("revenue", "margin", "pricing", "cost", "delivery", "retail", "market")):
+                    matched.append(_src_item(item, dim_key))
+                elif dim_key == "technical" and ("wiki" in stype or any(k in text_low for k in ("standard", "system", "platform", "operation", "equipment", "workflow", "supply"))):
+                    matched.append(_src_item(item, dim_key))
+                elif dim_key == "risk" and any(k in text_low for k in ("risk", "standard", "regulation", "safety", "wage", "declin", "challenge", "compliance")):
+                    matched.append(_src_item(item, dim_key))
+            if not matched:
+                matched = [_src_item(item, dim_key) for item in raw_chunks[:2]]
+            dimension_sources[dim_key] = matched[:3]
+
         context_chunks = [
-            f"{item.get('title', 'Source')}: {item.get('content', '')}"
+            f"[{item.get('source_type', 'source')}] {item.get('title', 'Source')} ({item.get('url', '')}): {item.get('content', '')}"
             for item in raw_chunks
         ]
         if rag_chunks:
@@ -92,9 +132,9 @@ Return this JSON shape:
   "technical_analysis": {{"complexity":"...","stack_requirements":["..."],"scalability":"..."}},
   "risk_analysis": {{"regulatory_risk":"...","operational_risk":"...","mitigation_strategy":"..."}},
   "key_findings":["...","...","..."],
-  "supporting_evidence": {{"sources": [{{"title":"...","url":"...","claim":"..."}}]}}
+  "supporting_evidence": {{"sources": [{{"title":"...","url":"...","claim":"...","dimension":"market|customer|competitor|business|technical|risk"}}]}}
 }}
-Clearly distinguish evidence-backed claims from estimates. Tailor every field strictly to the startup idea above.'''
+Clearly distinguish evidence-backed claims from estimates. Cite real URLs from the RAG evidence when available.'''
 
         try:
             result = await self.llm.generate_json(
@@ -179,10 +219,41 @@ Clearly distinguish evidence-backed claims from estimates. Tailor every field st
                 "proceed" if score >= 7.5 else "improve" if score >= 5 else "not_viable"
             )
         result.setdefault("supporting_evidence", {"sources": []})
+        # Merge collected raw chunks + dimension_sources so all retrieved sources & 6-dimension mappings are preserved
+        existing_sources = result["supporting_evidence"].get("sources") or []
+        seen_titles = {s.get("title") for s in existing_sources if isinstance(s, dict)}
+        for item in raw_chunks:
+            title = item.get("title", "Research source")
+            if title not in seen_titles:
+                seen_titles.add(title)
+                existing_sources.append({
+                    "title": title,
+                    "url": item.get("url", ""),
+                    "source_type": item.get("source_type", "general"),
+                    "claim": (item.get("content", "") or "")[:320],
+                    "dimension": "general",
+                })
+        result["supporting_evidence"]["sources"] = existing_sources
+        result["supporting_evidence"]["dimension_sources"] = dimension_sources
+
+        # Attach per-dimension sources onto each dimension object as well
+        dim_field_map = {
+            "market": "market_analysis",
+            "customer": "customer_analysis",
+            "competitor": "competitor_analysis",
+            "business": "business_analysis",
+            "technical": "technical_analysis",
+            "risk": "risk_analysis",
+        }
+        for dim_key, field_name in dim_field_map.items():
+            if isinstance(result.get(field_name), dict):
+                result[field_name].setdefault("sources", dimension_sources.get(dim_key, []))
+
         result["_meta"] = {
             "tokens_used": usage.get("total_tokens"),
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
             "model": used_model,
+            "collected_chunks": raw_chunks,
         }
         return result

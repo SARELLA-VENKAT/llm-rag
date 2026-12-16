@@ -14,7 +14,8 @@ import asyncio
 
 from auth import get_current_user
 from database import get_db, async_session
-from models import User, Report, ApiUsage
+from models import User, Report, ApiUsage, KnowledgeSource
+import hashlib
 from schemas import AnalyzeRequest, ReportSummaryResponse
 from config import get_settings
 from services.crypto import decrypt_api_key
@@ -173,6 +174,24 @@ async def run_analysis_pipeline(
                         cost_usd=0,
                     )
                 )
+                for chunk in meta.get("collected_chunks") or []:
+                    content_str = f"{chunk.get('title', '')}|{chunk.get('url', '')}|{chunk.get('content', '')}"
+                    chash = hashlib.sha256(content_str.encode("utf-8")).hexdigest()
+                    existing_ks = await session.execute(
+                        select(KnowledgeSource).where(KnowledgeSource.content_hash == chash)
+                    )
+                    if not existing_ks.scalars().first():
+                        words_cnt = len((chunk.get("content") or "").split())
+                        chunk_cnt = max(1, (words_cnt // 450) + 1)
+                        session.add(
+                            KnowledgeSource(
+                                source_type=chunk.get("source_type", "general")[:50],
+                                title=(chunk.get("title") or "Untitled source")[:500],
+                                url=chunk.get("url") or "",
+                                content_hash=chash,
+                                chunk_count=chunk_cnt,
+                            )
+                        )
                 await session.commit()
 
         await emit("completed", 100, "Feasibility analysis complete", {"report_id": report_id})
