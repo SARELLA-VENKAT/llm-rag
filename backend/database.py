@@ -1,7 +1,7 @@
 """
 Database connection and session management.
 One async engine, one session factory, one get_db dependency.
-Supports both local SQLite (dev) and PostgreSQL + asyncpg (Neon/Supabase/Render/Vercel).
+Supports both local SQLite (dev) and PostgreSQL + asyncpg (Supabase Direct/Pooler, Neon, Render).
 """
 
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
@@ -27,8 +27,16 @@ def _prepare_async_db(raw_url: str):
     connect_args = {}
     sslmode = qs.pop("sslmode", [None])[0]
     qs.pop("channel_binding", None)
-    if sslmode and sslmode.lower() in {"require", "verify-ca", "verify-full"}:
+    host = (parsed.hostname or "").lower()
+
+    if (sslmode and sslmode.lower() in {"require", "verify-ca", "verify-full"}) or host.endswith(
+        (".supabase.co", ".supabase.com", ".neon.tech")
+    ):
         connect_args["ssl"] = "require"
+
+    # Supabase PgBouncer Transaction/Session pooler requires disabling asyncpg statement cache
+    if "pooler.supabase.com" in host or parsed.port == 6543:
+        connect_args["statement_cache_size"] = 0
 
     clean_query = urlencode({k: v[0] for k, v in qs.items()}, doseq=False)
     clean_url = urlunparse(parsed._replace(query=clean_query))
