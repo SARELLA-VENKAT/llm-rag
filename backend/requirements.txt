@@ -20,7 +20,6 @@ slowapi==0.1.9
 # LLM & RAG
 httpx==0.27.2
 chromadb==0.5.5
-sentence-transformers==3.1.1
 
 # Data Collection
 beautifulsoup4==4.12.3
