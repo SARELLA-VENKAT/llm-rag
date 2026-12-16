@@ -20,7 +20,7 @@ export default function SiteFooter() {
         <Link href="/settings">Settings</Link>
       </div>
       <small className={styles.disclaimer}>
-        © 2026 LR Engine · AI-generated research is a starting point, not business or financial advice.
+        © 2026 LR Engine · Website by Venkat · AI-generated research is a starting point, not business or financial advice.
       </small>
     </footer>
   );
